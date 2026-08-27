@@ -1,0 +1,964 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WAKANDA RUGBY CLUB</title>
+    
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Teko:wght@400;600;700&family=Roboto:wght@300;400;500;700&display=swap" rel="stylesheet">
+
+    <style>
+        body { font-family: 'Roboto', sans-serif; background-color: #f8fafc; }
+        .heading-font { font-family: 'Teko', sans-serif; }
+        .glass-effect { background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); }
+        .rugby-pattern { background-image: radial-gradient(#1e3a8a 1px, transparent 1px); background-size: 20px 20px; }
+        .animate-fade-in-up { animation: fadeInUp 0.5s ease-out; }
+        @keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef, useMemo } = React;
+
+        // --- KONFIGURASI ---
+        const BASE_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQZSPJ3ccqwYdmvWxTpNdHa5ULN4nYV1XHB7HQL5uaurRMW72eIWOoybsTAlkYG3u-z2Pf1qu0sjZmk/pub?output=csv";
+        
+        // PASTE URL APPS SCRIPT ANDA DI SINI
+        const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwRv902zFPXgEWs7-x3UsKVD4IF3YgHu_0UJdUbi9grYWwxSFJjNENshokNP8dSSnoA/exec"; 
+        
+        const CLUB_LOGO_URL = "https://i.postimg.cc/s2XMj2zk/image.png";
+
+        const INJURY_LOG_GID = "1075313581";
+        const CATEGORIES = [
+            { name: "U6 Boys", gid: "1113065529" }, { name: "U7 Boys", gid: "1263210770" },
+            { name: "U8 Boys", gid: "149285299" }, { name: "U9 Boys", gid: "935540151" },
+            { name: "U10 Boys", gid: "723987577" }, { name: "U11 Boys", gid: "218047057" },
+            { name: "U12 Boys", gid: "1112842057" }, { name: "U13 Boys", gid: "684574280" },
+            { name: "U14 Boys", gid: "644087114" }, { name: "U15 Boys", gid: "1497561018" },
+            { name: "U17 Boys", gid: "1786744394" }, { name: "U10 Girl Touch", gid: "365264400" },
+            { name: "U12 Girl Touch", gid: "1301882404" }, { name: "U14 Girl Tackle", gid: "2029834126" },
+            { name: "U17 Girl Tackle", gid: "1749356217" }
+        ];
+
+        // --- UTILITIES ---
+        const getImageUrl = (url) => {
+            if (!url) return "https://via.placeholder.com/300x300?text=No+Image";
+            let fileId = null;
+            const match1 = url.match(/\/d\/(.+?)\//);
+            if (match1) fileId = match1[1];
+            const match2 = url.match(/id=([a-zA-Z0-9_-]+)/);
+            if (match2) fileId = match2[1];
+            if (fileId) return `https://lh3.googleusercontent.com/d/${fileId}=s400`;
+            return url;
+        };
+
+        const parseCSV = (text) => {
+            const rows = []; let currentRow = []; let currentCell = ''; let inQuotes = false;
+            for (let i = 0; i < text.length; i++) {
+                const char = text[i];
+                if (char === '"') { inQuotes = !inQuotes; }
+                else if (char === ',' && !inQuotes) { currentRow.push(currentCell.trim()); currentCell = ''; }
+                else if ((char === '\r' || char === '\n') && !inQuotes) {
+                    if (currentCell || currentRow.length > 0) { currentRow.push(currentCell.trim()); rows.push(currentRow); currentRow = []; currentCell = ''; }
+                } else { currentCell += char; }
+            }
+            if (currentCell || currentRow.length > 0) { currentRow.push(currentCell.trim()); rows.push(currentRow); }
+            return rows;
+        };
+
+        const mapData = (headers, row) => {
+            const obj = {};
+            headers.forEach((h, index) => { obj[h.toUpperCase().trim()] = row[index] || ""; });
+            return obj;
+        };
+        
+        const getWhatsappUrl = (phone) => {
+            if (!phone) return "#";
+            let clean = phone.replace(/[^0-9]/g, '');
+            if (clean.startsWith('01')) clean = '6' + clean;
+            else if (clean.startsWith('1')) clean = '60' + clean;
+            return `https://wa.me/${clean}`;
+        };
+
+        // --- COMPONENTS ---
+
+        function LoadingSpinner({ message }) {
+            return (
+                <div className="flex flex-col items-center justify-center p-8">
+                    <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-green-900"></div>
+                    <p className="mt-4 text-green-900 font-semibold animate-pulse">{message || "Memproses..."}</p>
+                </div>
+            );
+        }
+        
+        function InjuryModal({ data, onClose }) {
+            return (
+                <div className="fixed inset-0 bg-black bg-opacity-70 z-[60] flex items-center justify-center p-4 animate-fade-in-up">
+                    <div className="bg-white rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
+                        <div className="bg-red-700 p-4 flex justify-between items-center text-white">
+                            <h3 className="font-bold text-lg"><i className="fas fa-file-medical mr-2"></i> Rekod Kecederaan</h3>
+                            <button onClick={onClose} className="hover:text-gray-200"><i className="fas fa-times text-xl"></i></button>
+                        </div>
+                        <div className="p-6 max-h-[60vh] overflow-y-auto bg-gray-50">
+                            {data.length === 0 ? (
+                                <div className="text-center text-gray-500 py-8">
+                                    <i className="fas fa-check-circle text-4xl text-green-500 mb-3"></i>
+                                    <p>Tiada rekod kecederaan dijumpai.</p>
+                                </div>
+                            ) : (
+                                <ul className="space-y-4">
+                                    {data.map((h, i) => (
+                                        <li key={i} className="bg-white p-4 rounded-xl shadow border-l-4 border-red-500">
+                                            <div className="flex justify-between items-start mb-2">
+                                                <span className="font-bold text-red-800 text-sm bg-red-100 px-2 py-1 rounded"><i className="far fa-calendar-alt mr-1"></i> {h['TARIKH']}</span>
+                                            </div>
+                                            <p className="text-gray-800 font-medium">{h['REKOD KECEDERAAN']}</p>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </div>
+                        <div className="bg-gray-100 p-3 text-center border-t">
+                            <button onClick={onClose} className="text-red-700 font-bold text-sm uppercase">Tutup</button>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        // --- NEW: IC Modal Component ---
+        function IcModal({ imageUrl, onClose }) {
+            return (
+                <div className="fixed inset-0 bg-black bg-opacity-90 z-[70] flex items-center justify-center p-4 animate-fade-in-up" onClick={onClose}>
+                    <div className="relative w-full max-w-3xl flex justify-center">
+                        <button onClick={onClose} className="absolute -top-12 right-0 text-white hover:text-gray-300 transition text-3xl">
+                            <i className="fas fa-times"></i>
+                        </button>
+                        <div className="bg-white p-2 rounded-lg shadow-2xl">
+                            <img 
+                                src={imageUrl} 
+                                alt="Gambar IC" 
+                                className="max-w-full max-h-[80vh] object-contain rounded"
+                                onClick={(e) => e.stopPropagation()} 
+                                onError={(e) => {
+                                    e.target.style.display='none'; 
+                                    e.target.parentNode.innerHTML = '<div class="text-gray-500 text-center p-10 font-bold"><i class="fas fa-image text-4xl mb-3 block"></i>Tiada gambar IC dijumpai.</div>';
+                                }}
+                            />
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function InfoCard({ icon, label, value }) {
+            return (
+                <div className="flex items-center p-3 bg-slate-50 rounded-xl border border-gray-100 shadow-sm hover:shadow-md transition-shadow">
+                    <div className="w-10 h-10 rounded-full bg-green-100 text-green-600 flex items-center justify-center flex-shrink-0 text-lg">{icon}</div>
+                    <div className="ml-3 overflow-hidden">
+                        <p className="text-[10px] text-gray-400 font-bold uppercase tracking-wider">{label}</p>
+                        <p className="font-bold text-gray-800 text-sm truncate">{value || "-"}</p>
+                    </div>
+                </div>
+            );
+        }
+
+        function PlayerProfile({ data, role, onBack, onEdit, onDelete, onShowInjury, onShowIc }) {
+            return (
+                <div className="max-w-3xl mx-auto bg-white rounded-3xl shadow-xl overflow-hidden mb-10 border border-gray-100 relative animate-fade-in-up">
+                    <div className="absolute top-0 left-0 w-full p-4 flex justify-between items-start z-10">
+                        <button onClick={onBack} className="bg-white/80 backdrop-blur text-gray-700 w-10 h-10 rounded-full shadow flex items-center justify-center font-bold hover:bg-white transition"><i className="fas fa-arrow-left"></i></button>
+                        <div className="flex gap-2">
+                            {(role === 'superadmin' || role === 'player') && (
+                                <button onClick={onEdit} className="bg-green-600 text-white px-4 py-2 rounded-full shadow font-bold text-xs hover:bg-green-700 transition flex items-center"><i className="fas fa-edit mr-2"></i> Edit</button>
+                            )}
+                            {role === 'superadmin' && (
+                                <button onClick={onDelete} className="bg-red-600 text-white w-10 h-10 rounded-full shadow flex items-center justify-center font-bold hover:bg-red-700 transition"><i className="fas fa-trash"></i></button>
+                            )}
+                        </div>
+                    </div>
+                    <div className="h-48 bg-gradient-to-br from-green-900 via-green-800 to-indigo-900 relative">
+                        <div className="absolute inset-0 opacity-20 bg-[url('https://www.transparenttextures.com/patterns/carbon-fibre.png')]"></div>
+                        <div className="absolute inset-0 flex items-center justify-center opacity-10">
+                             <img src={CLUB_LOGO_URL} className="h-32 object-contain" />
+                        </div>
+                    </div>
+                    <div className="px-6 pb-8 relative">
+                        <div className="flex justify-center -mt-24 mb-6">
+                            <div className="w-56 h-56 rounded-full border-[6px] border-white shadow-2xl bg-gray-200 overflow-hidden relative z-10 bg-white">
+                                <img src={getImageUrl(data['PICTURE'])} className="w-full h-full object-cover" alt="Profile" onError={(e) => {e.target.src='https://via.placeholder.com/200?text=No+Image'}} />
+                            </div>
+                        </div>
+                        <div className="text-center mb-8">
+                            <h1 className="text-3xl md:text-4xl font-extrabold text-gray-900 heading-font uppercase tracking-wide leading-none mb-2">{data['NAMA']}</h1>
+                            <div className="inline-block bg-green-50 text-green-700 px-4 py-1 rounded-full text-sm font-bold shadow-sm border border-green-100">{data['NAMA GLAMOUR']} • {data['POSITION'] || 'Player'}</div>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
+                            <InfoCard icon={<i className="fas fa-id-card"></i>} label="No. Kad Pengenalan" value={data['IC NO']} />
+                            <InfoCard icon={<i className="fas fa-birthday-cake"></i>} label="Umur" value={data['UMUR'] ? `${data['UMUR']} Tahun` : ''} />
+                            <InfoCard icon={<i className="fas fa-phone"></i>} label="No. Telefon" value={data['PHONE NO']} />
+                            <InfoCard icon={<i className="fas fa-school"></i>} label="Sekolah" value={data['ALAMAT SEKOLAH']} />
+                            <InfoCard icon={<i className="fas fa-university"></i>} label="Kod Sekolah" value={data['NO KOD SEKOLAH']} />
+                            <InfoCard icon={<i className="fas fa-running"></i>} label="Posisi" value={data['POSITION']} />
+                            
+                            <InfoCard icon={<i className="fas fa-users"></i>} label="Kategori" value={data['TAB_NAME']} />
+                            
+                            {/* BUTTON PAPARKAN IC */}
+                            <div onClick={onShowIc} className="flex items-center p-3 bg-green-50 rounded-xl border border-green-200 shadow-sm hover:shadow-md transition-all cursor-pointer group hover:bg-green-100">
+                                <div className="w-10 h-10 rounded-full bg-green-600 text-white flex items-center justify-center flex-shrink-0 text-lg group-hover:scale-110 transition-transform">
+                                    <i className="fas fa-id-card-alt"></i>
+                                </div>
+                                <div className="ml-3">
+                                    <p className="text-[10px] text-green-500 font-bold uppercase tracking-wider">Dokumen</p>
+                                    <p className="font-bold text-green-900 text-sm">Paparkan IC</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="bg-red-50 rounded-2xl p-6 border border-red-100 mb-8 relative overflow-hidden">
+                            <div className="absolute top-0 right-0 p-4 opacity-10"><i className="fas fa-ambulance text-6xl text-red-600"></i></div>
+                            <h3 className="text-red-800 font-bold flex items-center mb-4 text-sm uppercase tracking-wider"><i className="fas fa-exclamation-circle mr-2"></i> Waris Kecemasan</h3>
+                            <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
+                                <div className="flex items-center w-full">
+                                    <div className="w-12 h-12 rounded-full bg-white text-red-500 flex items-center justify-center shadow-sm text-xl mr-4"><i className="fas fa-user-shield"></i></div>
+                                    <div>
+                                        <p className="text-xs text-red-400 font-bold uppercase">Nama Waris</p>
+                                        <p className="text-lg font-bold text-gray-900">{data['EMERGENCY CONTACT PERSON']}</p>
+                                        <p className="text-sm text-gray-700 font-semibold mt-1"><i className="fas fa-phone mr-1"></i> {data['EMERGENCY PHONE NO']}</p>
+                                    </div>
+                                </div>
+                                <div className="flex gap-2 w-full md:w-auto">
+                                    <a href={`tel:${data['EMERGENCY PHONE NO']}`} className="flex-1 md:flex-none bg-green-600 hover:bg-green-700 text-white px-5 py-3 rounded-xl font-bold shadow-lg shadow-green-200 transition transform active:scale-95 flex items-center justify-center"><i className="fas fa-phone-alt mr-2"></i> Call</a>
+                                    <a href={getWhatsappUrl(data['EMERGENCY PHONE NO'])} target="_blank" className="flex-1 md:flex-none bg-green-500 hover:bg-green-400 text-white px-5 py-3 rounded-xl font-bold shadow-lg shadow-green-200 transition transform active:scale-95 flex items-center justify-center"><i className="fab fa-whatsapp text-xl"></i></a>
+                                </div>
+                            </div>
+                        </div>
+                        <button onClick={onShowInjury} className="w-full bg-gradient-to-r from-red-600 to-red-700 hover:from-red-700 hover:to-red-800 text-white py-4 rounded-2xl font-bold text-lg shadow-xl shadow-red-200 transition transform hover:-translate-y-1 flex items-center justify-center group"><span className="bg-white/20 rounded-full w-8 h-8 flex items-center justify-center mr-3 group-hover:rotate-90 transition duration-300"><i className="fas fa-plus"></i></span>LIHAT REKOD KECEDERAAN</button>
+                    </div>
+                </div>
+            );
+        }
+
+        function EditForm({ data, role, onCancel, onSave, isSaving }) {
+            const [formData, setFormData] = useState({...data});
+            const [newImage, setNewImage] = useState(null);
+            const [newIcImage, setNewIcImage] = useState(null);
+            const fileInputRef = useRef(null);
+            const icInputRef = useRef(null);
+
+            const handleChange = (e) => { const { name, value } = e.target; setFormData(prev => ({ ...prev, [name]: value })); };
+            
+            const handleFileChange = (e, type) => {
+                const file = e.target.files[0];
+                if (file) { 
+                    const reader = new FileReader(); 
+                    reader.onloadend = () => { 
+                        if (type === 'profile') setNewImage(reader.result);
+                        if (type === 'ic') setNewIcImage(reader.result);
+                    }; 
+                    reader.readAsDataURL(file); 
+                }
+            };
+            
+            const handleSubmit = (e) => { 
+                e.preventDefault(); 
+                onSave({ ...formData, newImageBase64: newImage, newIcImageBase64: newIcImage }); 
+            };
+            
+            const isSuperAdmin = role === 'superadmin';
+            const isPlayer = role === 'player';
+            const canEditGeneral = isSuperAdmin || isPlayer;
+
+            return (
+                <div className="glass-effect p-6 rounded-2xl shadow-xl max-w-2xl mx-auto animate-fade-in-up">
+                    <h2 className="text-2xl font-bold text-green-900 mb-6 flex items-center"><i className="fas fa-edit mr-2"></i> Kemaskini Profil</h2>
+                    <form onSubmit={handleSubmit} className="space-y-4">
+                        
+                        {/* Images Upload Section */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+                            <div className="flex flex-col items-center">
+                                <label className="text-xs font-bold text-gray-500 mb-2 uppercase">Gambar Profil</label>
+                                <div className="relative">
+                                    <img src={newImage || getImageUrl(formData['PICTURE'])} className="w-32 h-32 rounded-full object-cover border-4 border-white shadow-lg" />
+                                    <button type="button" onClick={() => fileInputRef.current.click()} className="absolute bottom-0 right-0 bg-green-900 text-white p-2 rounded-full hover:bg-green-700 transition"><i className="fas fa-camera"></i></button>
+                                    <input type="file" ref={fileInputRef} onChange={(e) => handleFileChange(e, 'profile')} accept="image/*" className="hidden" />
+                                </div>
+                            </div>
+                            
+                            <div className="flex flex-col items-center">
+                                <label className="text-xs font-bold text-gray-500 mb-2 uppercase">Gambar IC</label>
+                                <div className="relative w-full max-w-[200px] h-32 bg-gray-200 rounded-lg overflow-hidden border border-dashed border-gray-400 flex items-center justify-center shadow-inner">
+                                     {newIcImage ? 
+                                        <img src={newIcImage} className="w-full h-full object-contain" /> : 
+                                        (formData['GAMBAR IC'] ? <img src={getImageUrl(formData['GAMBAR IC'])} className="w-full h-full object-contain" /> : <div className="text-gray-400 text-xs text-center p-2"><i className="fas fa-id-card text-2xl mb-1 block"></i>Upload IC</div>)
+                                     }
+                                     <button type="button" onClick={() => icInputRef.current.click()} className="absolute bottom-0 right-0 bg-green-900 text-white p-2 rounded-tl-lg hover:bg-green-700 transition shadow">
+                                        <i className="fas fa-upload"></i>
+                                     </button>
+                                     <input type="file" ref={icInputRef} onChange={(e) => handleFileChange(e, 'ic')} accept="image/*" className="hidden" />
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div><label className="block text-xs font-bold text-gray-700 uppercase">Nama Penuh</label><input type="text" name="NAMA" value={formData['NAMA']} onChange={handleChange} disabled={!canEditGeneral} className={`w-full p-2 border rounded ${!canEditGeneral ? 'bg-gray-100 cursor-not-allowed' : ''}`} /></div>
+                            <div><label className="block text-xs font-bold text-gray-700 uppercase">Nama Glamour</label><input type="text" name="NAMA GLAMOUR" value={formData['NAMA GLAMOUR']} onChange={handleChange} disabled={!canEditGeneral} className={`w-full p-2 border rounded ${!canEditGeneral ? 'bg-gray-100 cursor-not-allowed' : ''}`} /></div>
+                            <div><label className="block text-xs font-bold text-gray-700 uppercase">No. IC</label><input type="text" name="IC NO" value={formData['IC NO']} onChange={handleChange} disabled={!canEditGeneral} className={`w-full p-2 border rounded ${!canEditGeneral ? 'bg-gray-100 cursor-not-allowed' : ''}`} /></div>
+                            <div><label className="block text-xs font-bold text-gray-700 uppercase">No. Telefon</label><input type="text" name="PHONE NO" value={formData['PHONE NO']} onChange={handleChange} disabled={!canEditGeneral} className={`w-full p-2 border rounded ${!canEditGeneral ? 'bg-gray-100 cursor-not-allowed' : ''}`} /></div>
+                            <div><label className="block text-xs font-bold text-gray-700 uppercase">Alamat Sekolah</label><input type="text" name="ALAMAT SEKOLAH" value={formData['ALAMAT SEKOLAH']} onChange={handleChange} disabled={!canEditGeneral} className={`w-full p-2 border rounded ${!canEditGeneral ? 'bg-gray-100 cursor-not-allowed' : ''}`} /></div>
+                            <div><label className="block text-xs font-bold text-gray-700 uppercase">Kod Sekolah</label><input type="text" name="NO KOD SEKOLAH" value={formData['NO KOD SEKOLAH']} onChange={handleChange} disabled={!canEditGeneral} className={`w-full p-2 border rounded ${!canEditGeneral ? 'bg-gray-100 cursor-not-allowed' : ''}`} /></div>
+                            <div><label className="block text-xs font-bold text-gray-700 uppercase">Posisi</label><input type="text" name="POSITION" value={formData['POSITION']} onChange={handleChange} disabled={!isSuperAdmin} className={`w-full p-2 border rounded ${!isSuperAdmin ? 'bg-gray-100 cursor-not-allowed' : ''}`} /></div>
+                        </div>
+                        <div className="border-t pt-4">
+                            <h3 className="text-green-900 font-bold mb-3">Maklumat Kecemasan</h3>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div><label className="block text-xs font-bold text-gray-700 uppercase">Nama Waris</label><input type="text" name="EMERGENCY CONTACT PERSON" value={formData['EMERGENCY CONTACT PERSON']} onChange={handleChange} disabled={!canEditGeneral} className={`w-full p-2 border rounded ${!canEditGeneral ? 'bg-gray-100 cursor-not-allowed' : ''}`} /></div>
+                                <div><label className="block text-xs font-bold text-gray-700 uppercase">Telefon Waris</label><input type="text" name="EMERGENCY PHONE NO" value={formData['EMERGENCY PHONE NO']} onChange={handleChange} disabled={!canEditGeneral} className={`w-full p-2 border rounded ${!canEditGeneral ? 'bg-gray-100 cursor-not-allowed' : ''}`} /></div>
+                            </div>
+                        </div>
+                        <div className="flex justify-end space-x-3 pt-4 border-t">
+                            <button type="button" onClick={onCancel} disabled={isSaving} className="px-4 py-2 text-gray-600 font-bold">Batal</button>
+                            <button type="submit" disabled={isSaving} className="px-6 py-2 bg-green-900 text-white rounded font-bold flex items-center">{isSaving ? <span className="animate-spin mr-2"><i className="fas fa-circle-notch"></i></span> : <i className="fas fa-save mr-2"></i>} Simpan</button>
+                        </div>
+                    </form>
+                </div>
+            );
+        }
+
+        // Add Player Form - Superadmin Only
+        function AddPlayerForm({ onCancel, onSave, isSaving }) {
+            const [formData, setFormData] = useState({
+                nama: "", namaGlamour: "", icNo: "", phone: "", 
+                gender: "Lelaki", 
+                sheetName: CATEGORIES[0].name, 
+                gid: CATEGORIES[0].gid, 
+                emergencyName: "", emergencyPhone: "", sekolah: "", kodSekolah: "", position: ""
+            });
+            const [profilePic, setProfilePic] = useState(null);
+            const [icPic, setIcPic] = useState(null);
+            const profileInputRef = useRef(null);
+            const icInputRef = useRef(null);
+
+            const handleChange = (e) => { const { name, value } = e.target; setFormData(prev => ({ ...prev, [name]: value })); };
+            const handleCategoryChange = (e) => {
+                const selectedGid = e.target.value;
+                const cat = CATEGORIES.find(c => String(c.gid) === String(selectedGid));
+                if(cat) setFormData(prev => ({ ...prev, sheetName: cat.name, gid: cat.gid }));
+            };
+            const handleFile = (e, setter) => {
+                const file = e.target.files[0];
+                if (file) { const reader = new FileReader(); reader.onloadend = () => setter(reader.result); reader.readAsDataURL(file); }
+            };
+            const handleSubmit = (e) => {
+                e.preventDefault();
+                if(!formData.nama || !formData.icNo) { alert("Sila isi maklumat wajib: Nama dan IC."); return; }
+                onSave({ ...formData, pictureBase64: profilePic, icPictureBase64: icPic });
+            };
+
+            return (
+                <div className="glass-effect p-6 rounded-2xl shadow-xl max-w-3xl mx-auto animate-fade-in-up mb-8">
+                     <h2 className="text-2xl font-bold text-green-700 mb-6 flex items-center"><i className="fas fa-user-plus mr-2"></i> Tambah Pemain Baru</h2>
+                    <form onSubmit={handleSubmit} className="space-y-4">
+                        <div className="bg-green-50 p-4 rounded-lg border border-green-200">
+                            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Kategori (Tab)</label>
+                            <select name="gid" value={formData.gid} onChange={handleCategoryChange} className="w-full p-2 border rounded bg-white font-bold text-green-900">
+                                {CATEGORIES.map(cat => <option key={cat.gid} value={cat.gid}>{cat.name}</option>)}
+                            </select>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div className="text-center">
+                                <label className="block text-xs font-bold text-gray-500 uppercase mb-2">Gambar Profil</label>
+                                <div onClick={() => profileInputRef.current.click()} className="w-32 h-32 mx-auto rounded-full bg-gray-200 flex items-center justify-center cursor-pointer border-4 border-white shadow hover:bg-gray-300 overflow-hidden">{profilePic ? <img src={profilePic} className="w-full h-full object-cover" /> : <i className="fas fa-camera text-2xl text-gray-400"></i>}</div>
+                                <input type="file" ref={profileInputRef} onChange={e => handleFile(e, setProfilePic)} className="hidden" accept="image/*" />
+                            </div>
+                            <div className="text-center">
+                                <label className="block text-xs font-bold text-gray-500 uppercase mb-2">Gambar Kad Pengenalan</label>
+                                <div onClick={() => icInputRef.current.click()} className="w-48 h-32 mx-auto rounded bg-gray-200 flex items-center justify-center cursor-pointer border border-dashed border-gray-400 hover:bg-gray-300 overflow-hidden">{icPic ? <img src={icPic} className="w-full h-full object-contain" /> : <span className="text-xs text-gray-500">Upload IC</span>}</div>
+                                <input type="file" ref={icInputRef} onChange={e => handleFile(e, setIcPic)} className="hidden" accept="image/*" />
+                            </div>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4">
+                             <div><label className="block text-xs font-bold text-gray-700 uppercase">Nama Penuh *</label><input type="text" name="nama" value={formData.nama} onChange={handleChange} className="w-full p-2 border rounded" required /></div>
+                             <div><label className="block text-xs font-bold text-gray-700 uppercase">Nama Glamour</label><input type="text" name="namaGlamour" value={formData.namaGlamour} onChange={handleChange} className="w-full p-2 border rounded" /></div>
+                             <div><label className="block text-xs font-bold text-gray-700 uppercase">No. IC *</label><input type="text" name="icNo" value={formData.icNo} onChange={handleChange} className="w-full p-2 border rounded" placeholder="cth: 090101011234" required /></div>
+                             
+                             {/* REMOVED UMUR INPUT */}
+                             
+                             <div><label className="block text-xs font-bold text-gray-700 uppercase">Jantina</label><select name="gender" value={formData.gender} onChange={handleChange} className="w-full p-2 border rounded"><option value="Lelaki">Lelaki</option><option value="Perempuan">Perempuan</option></select></div>
+                             <div><label className="block text-xs font-bold text-gray-700 uppercase">No. Telefon</label><input type="text" name="phone" value={formData.phone} onChange={handleChange} className="w-full p-2 border rounded" /></div>
+                             <div><label className="block text-xs font-bold text-gray-700 uppercase">Posisi</label><input type="text" name="position" value={formData.position} onChange={handleChange} className="w-full p-2 border rounded" /></div>
+                        </div>
+                        <div className="bg-gray-50 p-4 rounded border border-gray-100">
+                             <h3 className="text-green-900 font-bold mb-3 text-sm">Maklumat Sekolah</h3>
+                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div><label className="block text-xs font-bold text-gray-700 uppercase">Nama/Alamat Sekolah</label><input type="text" name="sekolah" value={formData.sekolah} onChange={handleChange} className="w-full p-2 border rounded" /></div>
+                                <div><label className="block text-xs font-bold text-gray-700 uppercase">Kod Sekolah</label><input type="text" name="kodSekolah" value={formData.kodSekolah} onChange={handleChange} className="w-full p-2 border rounded" /></div>
+                             </div>
+                        </div>
+                        <div className="bg-red-50 p-4 rounded border border-red-100">
+                             <h3 className="text-red-900 font-bold mb-3 text-sm">Kecemasan</h3>
+                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div><label className="block text-xs font-bold text-gray-700 uppercase">Nama Waris</label><input type="text" name="emergencyName" value={formData.emergencyName} onChange={handleChange} className="w-full p-2 border rounded" /></div>
+                                <div><label className="block text-xs font-bold text-gray-700 uppercase">No. Tel Waris</label><input type="text" name="emergencyPhone" value={formData.emergencyPhone} onChange={handleChange} className="w-full p-2 border rounded" /></div>
+                             </div>
+                        </div>
+                        <div className="flex justify-end space-x-3 pt-4 border-t">
+                            <button type="button" onClick={onCancel} disabled={isSaving} className="px-4 py-2 text-gray-600 font-bold">Batal</button>
+                            <button type="submit" disabled={isSaving} className="px-6 py-2 bg-green-600 text-white rounded font-bold flex items-center">{isSaving ? <span className="animate-spin mr-2"><i className="fas fa-circle-notch"></i></span> : <i className="fas fa-plus mr-2"></i>} Tambah</button>
+                        </div>
+                    </form>
+                </div>
+            )
+        }
+
+        function InjuryForm({ allPlayers, onCancel, onSave, isSaving }) {
+            const [selectedPlayer, setSelectedPlayer] = useState(null);
+            const [searchTerm, setSearchTerm] = useState("");
+            const [injury, setInjury] = useState("");
+            const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+
+            const filteredPlayers = searchTerm.length > 1 ? allPlayers.filter(p => p['NAMA'].toLowerCase().includes(searchTerm.toLowerCase())) : [];
+
+            const handleSubmit = (e) => {
+                e.preventDefault();
+                if(!selectedPlayer) return alert("Sila pilih pemain!");
+                onSave({ player: selectedPlayer, injury: injury, date: date });
+            };
+
+            return (
+                <div className="glass-effect p-6 rounded-2xl shadow-xl max-w-2xl mx-auto animate-fade-in-up">
+                    <h2 className="text-2xl font-bold text-red-700 mb-6 flex items-center"><i className="fas fa-band-aid mr-2"></i> Rekod Kecederaan Baru</h2>
+                    <form onSubmit={handleSubmit} className="space-y-4">
+                        <div className="relative">
+                            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Cari Nama Pemain</label>
+                            <input type="text" value={searchTerm} onChange={(e) => {setSearchTerm(e.target.value); setSelectedPlayer(null);}} placeholder="Taip nama pemain..." className="w-full p-2 border rounded focus:ring-2 focus:ring-red-500" />
+                            {filteredPlayers.length > 0 && !selectedPlayer && (
+                                <ul className="absolute z-10 w-full bg-white border rounded shadow-lg max-h-40 overflow-y-auto mt-1">
+                                    {filteredPlayers.map((p, idx) => (
+                                        <li key={idx} onClick={() => {setSelectedPlayer(p); setSearchTerm(p['NAMA']);}} className="p-2 hover:bg-gray-100 cursor-pointer text-sm">{p['NAMA']} <span className="text-gray-400 text-xs">({p['TAB_NAME']})</span></li>
+                                    ))}
+                                </ul>
+                            )}
+                        </div>
+                        {selectedPlayer && (
+                            <div className="bg-gray-100 p-3 rounded text-sm text-gray-600 grid grid-cols-2 gap-2">
+                                <p><strong>Nama Glamour:</strong> {selectedPlayer['NAMA GLAMOUR']}</p>
+                                <p><strong>IC No:</strong> {selectedPlayer['IC NO']}</p>
+                            </div>
+                        )}
+                        <div><label className="block text-xs font-bold text-gray-700 uppercase mb-1">Butiran Kecederaan</label><textarea value={injury} onChange={(e) => setInjury(e.target.value)} className="w-full p-2 border rounded h-24 focus:ring-2 focus:ring-red-500" required></textarea></div>
+                        <div><label className="block text-xs font-bold text-gray-700 uppercase mb-1">Tarikh</label><input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-full p-2 border rounded" required /></div>
+                        <div className="flex justify-end space-x-3 pt-4 border-t">
+                            <button type="button" onClick={onCancel} disabled={isSaving} className="px-4 py-2 text-gray-600 font-bold">Batal</button>
+                            <button type="submit" disabled={isSaving} className="px-6 py-2 bg-red-600 text-white rounded font-bold flex items-center">{isSaving ? <span className="animate-spin mr-2"><i className="fas fa-circle-notch"></i></span> : <i className="fas fa-plus-circle mr-2"></i>} Rekod</button>
+                        </div>
+                    </form>
+                </div>
+            );
+        }
+
+        // --- MAIN APP ---
+
+        function App() {
+            const [view, setView] = useState('home');
+            const [userRole, setUserRole] = useState(null);
+            const [searchIC, setSearchIC] = useState("");
+            const [playerLoginPass, setPlayerLoginPass] = useState(""); // Add player password state
+            const [playerResult, setPlayerResult] = useState(null);
+            const [injuryHistory, setInjuryHistory] = useState([]);
+            const [allPlayersCache, setAllPlayersCache] = useState([]);
+            
+            // Dashboard Filters
+            const [filterName, setFilterName] = useState("");
+            const [filterAge, setFilterAge] = useState("");
+            const [filterCategory, setFilterCategory] = useState("");
+
+            const [loading, setLoading] = useState(false);
+            const [loadingMsg, setLoadingMsg] = useState("");
+            const [error, setError] = useState("");
+            const [editMode, setEditMode] = useState(false);
+            const [showInjuryModal, setShowInjuryModal] = useState(false);
+            const [showAddPlayerForm, setShowAddPlayerForm] = useState(false);
+            const [showInjuryForm, setShowInjuryForm] = useState(false); // New state for injury form
+            const [showIcModal, setShowIcModal] = useState(false); // New state for IC modal
+
+            const [loginId, setLoginId] = useState("");
+            const [loginPass, setLoginPass] = useState("");
+            const [rememberMe, setRememberMe] = useState(false);
+
+            useEffect(() => {
+                const savedRole = localStorage.getItem('rugby_role');
+                if (savedRole === 'superadmin' || savedRole === 'coach') {
+                    setUserRole(savedRole);
+                    setView('dashboard');
+                    fetchAllPlayers();
+                }
+            }, []);
+
+            // Backend Call
+            const sendToBackend = async (action, payload) => {
+                try {
+                    const response = await fetch(APPS_SCRIPT_URL, {
+                        method: "POST",
+                        headers: { "Content-Type": "text/plain;charset=utf-8" },
+                        body: JSON.stringify({ action, ...payload })
+                    });
+                    const resultText = await response.text();
+                    try { return JSON.parse(resultText); } catch (e) {
+                        return { status: 'error', message: "Ralat Server." };
+                    }
+                } catch (e) { return { status: 'error', message: "Ralat sambungan." }; }
+            };
+
+            const fetchAllPlayers = async () => {
+                setLoading(true); setLoadingMsg("Memuat turun data...");
+                let all = [];
+                await Promise.all(CATEGORIES.map(async (cat) => {
+                    try {
+                        const res = await fetch(`${BASE_URL}&gid=${cat.gid}`);
+                        const rows = parseCSV(await res.text());
+                        if(rows.length > 1) {
+                            const headers = rows[0];
+                            const data = rows.slice(1).map(r => {
+                                const obj = mapData(headers, r);
+                                obj['TAB_NAME'] = cat.name; obj['GID'] = cat.gid;
+                                return obj;
+                            });
+                            all = [...all, ...data];
+                        }
+                    } catch(e) {}
+                }));
+                setAllPlayersCache(all); setLoading(false);
+            };
+
+            // Player logic (Login/Search specific)
+            const handleSearchPlayer = async (ic, isLogin = false) => {
+                if (!ic) return;
+                const cleanIC = ic.replace(/[^0-9]/g, '');
+                if (cleanIC.length < 4) { setError("No. IC tidak sah."); return; }
+                setLoading(true); setLoadingMsg("Mencari Profil..."); setError(""); setPlayerResult(null); setInjuryHistory([]);
+
+                // Logic: Search in cache first if available, else fetch (for simple player search usually fetch fresh)
+                // Re-using fetch logic for fresh check
+                let found = null;
+                for(let cat of CATEGORIES) {
+                    try {
+                        const res = await fetch(`${BASE_URL}&gid=${cat.gid}`);
+                        const rows = parseCSV(await res.text());
+                        if(rows.length < 2) continue;
+                        const headers = rows[0];
+                        const icIdx = headers.findIndex(h => h.trim().toUpperCase() === 'IC NO');
+                        if(icIdx === -1) continue;
+                        const match = rows.slice(1).find(r => r[icIdx] && r[icIdx].replace(/[^0-9]/g, '') === cleanIC);
+                        if(match) { found = mapData(headers, match); found['TAB_NAME'] = cat.name; found['GID'] = cat.gid; break; }
+                    } catch(e){}
+                }
+
+                if(found) {
+                    setPlayerResult(found);
+                    if(isLogin) { setUserRole('player'); }
+                    // Fetch Injuries
+                    fetchInjuries(found['IC NO']);
+                } else { setError("Tiada rekod dijumpai."); }
+                setLoading(false);
+            };
+
+            // Separated injury fetch to call easily for coach too
+            const fetchInjuries = async (ic) => {
+                const cleanIC = ic.replace(/[^0-9]/g, '');
+                try {
+                    const injRes = await fetch(`${BASE_URL}&gid=${INJURY_LOG_GID}`);
+                    const injRows = parseCSV(await injRes.text());
+                    if(injRows.length > 1) {
+                        const h = injRows[0];
+                        const idx = h.findIndex(x => x.trim().toUpperCase() === 'IC NO');
+                        if(idx !== -1) {
+                            const logs = injRows.slice(1).filter(r => r[idx] && r[idx].replace(/[^0-9]/g, '') === cleanIC).map(r => mapData(h, r));
+                            setInjuryHistory(logs);
+                        }
+                    }
+                } catch(e){}
+            }
+
+            const handleAdminLogin = (e) => {
+                e.preventDefault(); setError("");
+                if (loginId === "superadmin" && loginPass === "superadmin123*") loginSuccess('superadmin');
+                else if (loginId === "coachputra" && loginPass === "coachputra123#") loginSuccess('coach');
+                else setError("ID atau Kata Laluan salah!");
+            };
+
+            const handlePlayerLogin = async (e) => {
+                e.preventDefault();
+                setError("");
+                
+                if (!searchIC) {
+                    setError("Sila masukkan No. IC.");
+                    return;
+                }
+                
+                if (!playerLoginPass) {
+                    setError("Sila masukkan No. Telefon (Kata Laluan).");
+                    return;
+                }
+
+                const cleanIC = searchIC.replace(/[^0-9]/g, '');
+                const cleanPhone = playerLoginPass.replace(/[^0-9]/g, '');
+
+                if (cleanIC.length < 4) { setError("No. IC tidak sah."); return; }
+
+                setLoading(true); 
+                setLoadingMsg("Mengesahkan..."); 
+                setPlayerResult(null); 
+                setInjuryHistory([]);
+
+                let found = null;
+                // Fetch user data logic
+                for(let cat of CATEGORIES) {
+                    try {
+                        const res = await fetch(`${BASE_URL}&gid=${cat.gid}`);
+                        const rows = parseCSV(await res.text());
+                        if(rows.length < 2) continue;
+                        const headers = rows[0];
+                        const icIdx = headers.findIndex(h => h.trim().toUpperCase() === 'IC NO');
+                        const phoneIdx = headers.findIndex(h => h.trim().toUpperCase() === 'PHONE NO'); // Assuming phone column name
+                        
+                        if(icIdx === -1) continue;
+                        
+                        // Find matching row by IC
+                        const match = rows.slice(1).find(r => r[icIdx] && r[icIdx].replace(/[^0-9]/g, '') === cleanIC);
+                        
+                        if(match) { 
+                            // Verify Phone Number
+                            let storedPhone = "";
+                            if (phoneIdx !== -1 && match[phoneIdx]) {
+                                storedPhone = match[phoneIdx].replace(/[^0-9]/g, '');
+                            }
+                            
+                            // Check if phone matches (basic check, ensure stored phone exists)
+                            // If phone in sheet is empty, maybe allow login or deny? Deny is safer.
+                            // However, phone format might differ (6012 vs 012). Check if stored ends with input or vice versa
+                            if (storedPhone && (storedPhone === cleanPhone || storedPhone.endsWith(cleanPhone) || cleanPhone.endsWith(storedPhone))) {
+                                found = mapData(headers, match); 
+                                found['TAB_NAME'] = cat.name; 
+                                found['GID'] = cat.gid; 
+                                break; 
+                            } else {
+                                // Found user but wrong password
+                                // We can stop here or continue searching (in case duplicate IC in other sheet? unlikely)
+                                // Let's stop and fail authentication
+                                setError("No. Telefon tidak sepadan dengan rekod.");
+                                setLoading(false);
+                                return;
+                            }
+                        }
+                    } catch(e){}
+                }
+
+                if(found) {
+                    setPlayerResult(found);
+                    setUserRole('player');
+                    // Fetch Injuries
+                    fetchInjuries(found['IC NO']);
+                } else { 
+                    if (!error) setError("Tiada rekod dijumpai atau No. Telefon salah."); 
+                }
+                setLoading(false);
+            };
+
+            const loginSuccess = (role) => {
+                setUserRole(role); setView('dashboard');
+                if (rememberMe) localStorage.setItem('rugby_role', role);
+                setLoginId(""); setLoginPass(""); fetchAllPlayers();
+            };
+
+            const handleLogout = () => {
+                setUserRole(null); setView('home'); setPlayerResult(null); setEditMode(false);
+                setShowAddPlayerForm(false); setShowInjuryModal(false); setShowInjuryForm(false); setShowIcModal(false); localStorage.removeItem('rugby_role');
+                setSearchIC(""); setPlayerLoginPass(""); // Reset player login inputs
+            };
+
+            const handleSavePlayer = async (updatedData) => {
+                setLoading(true); setLoadingMsg("Menyimpan...");
+                const payload = {
+                    originalIc: playerResult['IC NO'], // IMPORTANT: To find the row
+                    sheetName: updatedData['TAB_NAME'],
+                    gid: updatedData['GID'],
+                    icNo: updatedData['IC NO'],
+                    nama: updatedData['NAMA'],
+                    namaGlamour: updatedData['NAMA GLAMOUR'],
+                    phone: updatedData['PHONE NO'],
+                    sekolah: updatedData['ALAMAT SEKOLAH'],
+                    kodSekolah: updatedData['NO KOD SEKOLAH'], // Ensure this maps correctly
+                    emergencyName: updatedData['EMERGENCY CONTACT PERSON'],
+                    emergencyPhone: updatedData['EMERGENCY PHONE NO'],
+                    position: updatedData['POSITION'],
+                    umur: updatedData['UMUR'],
+                    gender: updatedData['GENDER'],
+                    currentPicture: updatedData['PICTURE'],
+                    newImageBase64: updatedData.newImageBase64,
+                    icPictureBase64: updatedData.newIcImageBase64, // ADDED: Handle IC image upload
+                    role: userRole
+                };
+                const res = await sendToBackend('UPDATE_PLAYER', payload);
+                setLoading(false);
+                if (res && res.status === 'success') {
+                    alert("Berjaya dikemaskini!"); setEditMode(false);
+                    const newResult = { ...playerResult, ...updatedData };
+                    if(updatedData.newImageBase64) newResult['PICTURE'] = "Sila Refresh Nanti"; 
+                    if(updatedData.newIcImageBase64) newResult['GAMBAR IC'] = "Sila Refresh Nanti"; 
+                    setPlayerResult(newResult);
+                    // Refresh backend data if admin
+                    if(userRole === 'superadmin' || userRole === 'coach') fetchAllPlayers();
+                } else { alert("Ralat: " + (res ? res.message : "Gagal menyimpan.")); }
+            };
+
+            const handleAddPlayer = async (newData) => {
+                setLoading(true); setLoadingMsg("Menambah pemain...");
+                const payload = { ...newData, role: userRole };
+                const res = await sendToBackend('ADD_PLAYER', payload);
+                setLoading(false);
+                if(res && res.status === 'success') { alert("Pemain ditambah!"); setShowAddPlayerForm(false); fetchAllPlayers(); }
+                else { alert("Ralat: " + (res ? res.message : "Gagal menambah.")); }
+            };
+
+            const handleDeletePlayer = async () => {
+                if(!confirm("Pasti padam pemain ini?")) return;
+                setLoading(true);
+                // Ensure we send GID
+                const payload = { sheetName: playerResult['TAB_NAME'], gid: playerResult['GID'], icNo: playerResult['IC NO'], role: userRole };
+                const res = await sendToBackend('DELETE_PLAYER', payload);
+                setLoading(false);
+                if(res && res.status === 'success') { alert("Pemain dipadam."); setPlayerResult(null); fetchAllPlayers(); }
+                else { alert("Gagal memadam."); }
+            };
+
+            // ADDED: Missing handler for saving injury
+            const handleSaveInjury = async (injuryData) => {
+                setLoading(true); setLoadingMsg("Merekod...");
+                const payload = {
+                    nama: injuryData.player['NAMA'],
+                    namaGlamour: injuryData.player['NAMA GLAMOUR'],
+                    icNo: injuryData.player['IC NO'],
+                    umur: injuryData.player['UMUR'],
+                    injury: injuryData.injury,
+                    date: injuryData.date
+                };
+                const res = await sendToBackend('ADD_INJURY', payload);
+                setLoading(false);
+                if(res && res.status === 'success') { alert("Rekod kecederaan berjaya ditambah."); setShowInjuryForm(false); }
+                else { alert("Gagal menambah rekod."); }
+            };
+
+            // Filtered Players for Dashboard
+            const getFilteredPlayers = () => {
+                return allPlayersCache.filter(p => {
+                    const matchName = filterName === "" || (p['NAMA'] && p['NAMA'].toLowerCase().includes(filterName.toLowerCase())) || (p['IC NO'] && p['IC NO'].includes(filterName));
+                    const matchAge = filterAge === "" || (p['UMUR'] && String(p['UMUR']) === String(filterAge));
+                    const matchCat = filterCategory === "" || (p['TAB_NAME'] && p['TAB_NAME'] === filterCategory);
+                    return matchName && matchAge && matchCat;
+                });
+            };
+
+            // RENDERERS
+            const renderHome = () => (
+                <div className="container mx-auto px-4 mt-8 animate-fade-in-up">
+                    <div className="max-w-md mx-auto text-center mb-8">
+                        <h2 className="text-4xl font-bold text-green-900 heading-font mb-2">DIREKTORI PEMAIN</h2>
+                        <p className="text-gray-600">Semakan Profil & Log Masuk</p>
+                    </div>
+                    <div className="max-w-md mx-auto bg-white p-8 rounded-2xl shadow-xl border border-gray-100">
+                        <h3 className="text-xl font-bold text-green-900 mb-4 text-center">LOG MASUK PEMAIN</h3>
+                        <form onSubmit={handlePlayerLogin}>
+                            <div className="mb-4">
+                                <label className="block text-gray-700 text-xs font-bold mb-2 ml-1 uppercase">No. Kad Pengenalan (Username)</label>
+                                <input 
+                                    type="text" 
+                                    className="block w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500" 
+                                    placeholder="Contoh: 090101101234" 
+                                    value={searchIC} 
+                                    onChange={(e) => setSearchIC(e.target.value)} 
+                                />
+                            </div>
+                            <div className="mb-6">
+                                <label className="block text-gray-700 text-xs font-bold mb-2 ml-1 uppercase">No. Telefon (Kata Laluan)</label>
+                                <input 
+                                    type="text" 
+                                    className="block w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500" 
+                                    placeholder="Contoh: 0123456789" 
+                                    value={playerLoginPass} 
+                                    onChange={(e) => setPlayerLoginPass(e.target.value)} 
+                                />
+                            </div>
+                            {error && <p className="text-red-500 text-sm mb-4 text-center font-bold">{error}</p>}
+                            <button 
+                                type="submit" 
+                                disabled={loading} 
+                                className="w-full py-3 bg-green-900 text-white rounded-lg font-bold hover:bg-green-800 transition shadow-lg"
+                            >
+                                {loading ? "Menyemak..." : "LOG MASUK"}
+                            </button>
+                        </form>
+                    </div>
+                    <div className="text-center mt-6"><button onClick={() => setView('login')} className="text-xs text-gray-500 hover:text-green-900 font-bold underline"><i className="fas fa-lock mr-1"></i> Log Masuk Jurulatih / Admin</button></div>
+                </div>
+            );
+
+            const renderLogin = () => (
+                <div className="container mx-auto px-4 mt-8 animate-fade-in-up">
+                     <div className="max-w-sm mx-auto bg-white p-8 rounded-2xl shadow-2xl border-t-4 border-green-900">
+                        <h2 className="text-2xl font-bold text-green-900 mb-6 text-center heading-font">ADMIN LOGIN</h2>
+                        <form onSubmit={handleAdminLogin}>
+                            <div className="mb-4"><label className="block text-gray-700 text-xs font-bold mb-2">ID Pengguna</label><input type="text" value={loginId} onChange={e=>setLoginId(e.target.value)} className="w-full p-2 border rounded" required /></div>
+                            <div className="mb-4"><label className="block text-gray-700 text-xs font-bold mb-2">Kata Laluan</label><input type="password" value={loginPass} onChange={e=>setLoginPass(e.target.value)} className="w-full p-2 border rounded" required /></div>
+                            <div className="flex items-center mb-6"><input id="remember" type="checkbox" checked={rememberMe} onChange={e=>setRememberMe(e.target.checked)} className="h-4 w-4 text-green-600 rounded" /><label htmlFor="remember" className="ml-2 block text-sm text-gray-900">Remember me</label></div>
+                            {error && <p className="text-red-500 text-xs italic mb-4 text-center">{error}</p>}
+                            <button type="submit" className="w-full py-2 bg-green-900 text-white rounded font-bold hover:bg-green-800">MASUK</button>
+                        </form>
+                        <div className="text-center mt-4"><button onClick={()=>setView('home')} className="text-xs text-gray-400 hover:text-gray-600">Kembali</button></div>
+                    </div>
+                </div>
+            );
+
+            const renderDashboard = () => (
+                <div className="container mx-auto px-4 mt-4 animate-fade-in-up">
+                    <div className="flex justify-between items-center mb-6 bg-white p-4 rounded-xl shadow-md flex-wrap gap-2">
+                        <div>
+                            <h2 className="text-2xl font-bold text-green-900 heading-font">DASHBOARD {userRole === 'superadmin' ? 'SUPERADMIN' : 'COACH'}</h2>
+                            <p className="text-xs text-gray-500">Selamat kembali, {userRole === 'superadmin' ? 'Super Admin' : 'Jurulatih'}</p>
+                        </div>
+                        <div className="flex space-x-2">
+                             {userRole === 'superadmin' && (
+                                <button onClick={() => {setShowAddPlayerForm(true); setShowInjuryForm(false); setPlayerResult(null);}} className="bg-green-600 text-white px-4 py-2 rounded text-sm font-bold hover:bg-green-700 shadow"><i className="fas fa-user-plus mr-1"></i> Tambah Pemain</button>
+                             )}
+                             {(userRole === 'superadmin' || userRole === 'coach') && (
+                                <button onClick={() => {setShowInjuryForm(true); setShowAddPlayerForm(false); setPlayerResult(null);}} className="bg-red-600 text-white px-4 py-2 rounded text-sm font-bold hover:bg-red-700 shadow"><i className="fas fa-plus mr-1"></i> Log Kecederaan</button>
+                             )}
+                            <button onClick={handleLogout} className="bg-gray-200 text-gray-700 px-4 py-2 rounded text-sm font-bold hover:bg-gray-300"><i className="fas fa-sign-out-alt mr-1"></i> Logout</button>
+                        </div>
+                    </div>
+
+                    {showAddPlayerForm ? (
+                        <AddPlayerForm onCancel={() => setShowAddPlayerForm(false)} onSave={handleAddPlayer} isSaving={loading} />
+                    ) : showInjuryForm ? (
+                        <InjuryForm allPlayers={allPlayersCache} onCancel={() => setShowInjuryForm(false)} onSave={handleSaveInjury} isSaving={loading} />
+                    ) : (
+                        <div>
+                            {/* Search & Filters */}
+                            <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 mb-6 grid grid-cols-1 md:grid-cols-3 gap-4">
+                                <div className="relative">
+                                    <input type="text" placeholder="Cari Nama / IC..." className="w-full p-3 pl-10 border rounded-lg focus:ring-2 focus:ring-green-500" value={filterName} onChange={e=>setFilterName(e.target.value)} />
+                                    <i className="fas fa-search absolute left-3 top-4 text-gray-400"></i>
+                                </div>
+                                <select className="w-full p-3 border rounded-lg focus:ring-2 focus:ring-green-500" value={filterAge} onChange={e=>setFilterAge(e.target.value)}>
+                                    <option value="">Semua Umur</option>
+                                    {[...Array(13)].map((_, i) => <option key={i} value={i+5}>{i+5} Tahun</option>)}
+                                </select>
+                                <select className="w-full p-3 border rounded-lg focus:ring-2 focus:ring-green-500" value={filterCategory} onChange={e=>setFilterCategory(e.target.value)}>
+                                    <option value="">Semua Kategori</option>
+                                    {CATEGORIES.map((c, i) => <option key={i} value={c.name}>{c.name}</option>)}
+                                </select>
+                            </div>
+
+                            {playerResult && !editMode ? (
+                                <div>
+                                    <div className="flex justify-end max-w-3xl mx-auto mb-2"><button onClick={() => setPlayerResult(null)} className="text-gray-500 font-bold text-sm"><i className="fas fa-times"></i> Tutup</button></div>
+                                    <PlayerProfile 
+                                        data={playerResult}
+                                        role={userRole}
+                                        onBack={() => setPlayerResult(null)}
+                                        onEdit={() => setEditMode(true)}
+                                        onDelete={handleDeletePlayer}
+                                        onShowInjury={() => setShowInjuryModal(true)}
+                                        onShowIc={() => setShowIcModal(true)}
+                                    />
+                                    {showInjuryModal && <InjuryModal data={injuryHistory} onClose={() => setShowInjuryModal(false)} />}
+                                    {showIcModal && <IcModal imageUrl={getImageUrl(playerResult['GAMBAR IC'])} onClose={() => setShowIcModal(false)} />}
+                                </div>
+                            ) : playerResult && editMode ? (
+                                <EditForm data={playerResult} role={userRole} onCancel={() => setEditMode(false)} onSave={handleSavePlayer} isSaving={loading} /> 
+                            ) : (
+                                <div className="bg-white rounded-xl shadow-sm overflow-hidden border border-gray-200">
+                                    <div className="p-4 bg-gray-50 border-b font-bold text-gray-700">Senarai Pemain ({getFilteredPlayers().length})</div>
+                                    <div className="max-h-96 overflow-y-auto">
+                                        <table className="min-w-full text-sm text-left">
+                                            <thead className="text-xs text-gray-700 uppercase bg-gray-100 sticky top-0"><tr><th className="px-6 py-3">Nama</th><th className="px-6 py-3">IC</th><th className="px-6 py-3">Kategori</th><th className="px-6 py-3">Umur</th><th className="px-6 py-3 text-center">Tindakan</th></tr></thead>
+                                            <tbody>
+                                                {getFilteredPlayers().map((p, idx) => (
+                                                    <tr key={idx} className="bg-white border-b hover:bg-gray-50 transition">
+                                                        <td className="px-6 py-4 font-bold text-gray-900">{p['NAMA']}</td>
+                                                        <td className="px-6 py-4 text-gray-500">{p['IC NO']}</td>
+                                                        <td className="px-6 py-4"><span className="bg-green-100 text-green-800 text-xs font-bold px-2 py-1 rounded">{p['TAB_NAME']}</span></td>
+                                                        <td className="px-6 py-4">{p['UMUR']}</td>
+                                                        <td className="px-6 py-4 text-center">
+                                                            <button onClick={() => { setPlayerResult(p); fetchInjuries(p['IC NO']); }} className="text-green-600 hover:text-green-800 font-bold hover:underline">View</button>
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                                {getFilteredPlayers().length === 0 && <tr><td colSpan="5" className="p-8 text-center text-gray-500">Tiada rekod dijumpai.</td></tr>}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
+            );
+            
+            return (
+                <div className="min-h-screen rugby-pattern pb-10 flex flex-col">
+                     <div className="bg-green-900 text-white p-4 shadow-lg sticky top-0 z-50">
+                        <div className="max-w-4xl mx-auto flex items-center justify-between">
+                            <div className="flex items-center space-x-3 cursor-pointer" onClick={() => { if(userRole) return; setView('home'); setPlayerResult(null); }}>
+                                <img src={CLUB_LOGO_URL} alt="Logo" className="w-12 h-12 object-contain" />
+                                <span className="text-xl font-bold heading-font tracking-wider">WAKANDA RUGBY CLUB</span>
+                            </div>
+                            {userRole && <span className="bg-yellow-400 text-green-900 px-2 py-1 rounded text-xs font-bold uppercase">{userRole}</span>}
+                        </div>
+                    </div>
+                    {loading && <div className="fixed inset-0 bg-white bg-opacity-80 z-50 flex items-center justify-center"><LoadingSpinner message={loadingMsg}/></div>}
+                    
+                    {view === 'home' && !playerResult && renderHome()}
+                    
+                    {/* PLAYER SELF VIEW */}
+                    {view === 'home' && playerResult && (
+                         <div className="container mx-auto px-4 mt-8">
+                             {editMode ? <EditForm data={playerResult} role="player" onCancel={() => setEditMode(false)} onSave={handleSavePlayer} isSaving={loading} /> : (
+                                <PlayerProfile 
+                                    data={playerResult}
+                                    role="player"
+                                    onBack={() => {setPlayerResult(null); setSearchIC(""); setPlayerLoginPass(""); }}
+                                    onEdit={() => setEditMode(true)}
+                                    onDelete={() => {}} 
+                                    onShowInjury={() => setShowInjuryModal(true)}
+                                    onShowIc={() => setShowIcModal(true)}
+                                />
+                             )}
+                             {showInjuryModal && <InjuryModal data={injuryHistory} onClose={() => setShowInjuryModal(false)} />}
+                             {showIcModal && <IcModal imageUrl={getImageUrl(playerResult['GAMBAR IC'])} onClose={() => setShowIcModal(false)} />}
+                         </div>
+                    )}
+                    
+                    {view === 'login' && renderLogin()}
+                    {view === 'dashboard' && renderDashboard()}
+
+                    <footer className="text-center p-4 text-gray-500 text-xs mt-auto">
+                        &copy;2025 WAKANDA RUGBY CLUB (C-PJY-16500). All rights reserved
+                    </footer>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
